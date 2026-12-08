@@ -48,8 +48,10 @@ jobs:
           # A push to the release branch with an unchanged
           # (already-shipped) version is an expected no-op — skip,
           # don't fail.
+          # The token is a workflow secret (github.token), not an env var:
+          # the GITHUB_TOKEN env var is deprecated on Actions runners.
           exists="$(curl -sL -o /dev/null -w '%{http_code}' \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Authorization: Bearer ${{ github.token }}" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/v$version" || true)"
           if [ "$exists" = "200" ]; then
             echo "v$version is already released — nothing to do."
