@@ -3,15 +3,15 @@
 
 AI-assisted git commits, code reviews, and pull request descriptions. Analyzes your staged changes (or branch diffs) and generates conventional commit messages, code reviews, or PR descriptions using **any OpenAI-compatible API** — vLLM, Ollama, OpenAI, LiteLLM, Groq, and more.
 
-Built in Go. Zero runtime dependencies beyond Go itself during install. Streaming-first with automatic fallback to non-streaming responses.
+Built in Go. Installs as a single prebuilt binary — no Go toolchain, no compilation needed. Prebuilt binaries for Linux, macOS, and Windows. Streaming-first with automatic fallback to non-streaming responses.
 
 ---
 
 ## Quick Start
 
 ```bash
-# Install
-bash <(curl -s https://raw.githubusercontent.com/parthdande/gitai/main/install.sh)
+# Install (prebuilt binary — no Go required)
+curl -sL https://raw.githubusercontent.com/parthdande/gitai/main/install.sh | sh
 
 # Configure
 export API_BASE="http://localhost:8000/v1"
@@ -34,22 +34,13 @@ gitai -pullreq
 
 ## Installation
 
-### Automated (Linux & macOS)
+### Install (Linux, macOS, Windows)
 
 ```bash
-bash <(curl -s https://raw.githubusercontent.com/parthdande/gitai/main/install.sh)
+curl -sL https://raw.githubusercontent.com/parthdande/gitai/main/install.sh | sh
 ```
 
-Clones the latest code, builds in a temp directory, and installs the binary to `~/.local/bin` (no sudo needed). Config at `~/.gitai/` is preserved across installs.
-
-### Manual
-
-```bash
-git clone https://github.com/parthdande/gitai.git
-cd gitai
-go build -o gitai ./cmd
-mkdir -p ~/.local/bin && mv gitai ~/.local/bin/
-```
+Downloads the latest prebuilt binary for your platform and installs it to `~/.local/bin` (no sudo needed, no Go required). Config at `~/.gitai/` is preserved across installs.
 
 ### Update
 
@@ -61,6 +52,14 @@ gitai -update
 
 ```bash
 gitai -uninstall
+```
+
+### Build from source (developers)
+
+```bash
+git clone https://github.com/parthdande/gitai.git
+cd gitai
+go build -ldflags "-X main.Version=$(cat version)" -o gitai ./cmd
 ```
 
 ---
