@@ -1,16 +1,104 @@
+# Cuts a GitHub Release from the release branch.
+#
+# The release branch is long-lived: it carries the `version` file and
+# is the only place versions are bumped. Releasing = bump version on
+# that branch and push. This workflow reads the version, ships
+# binaries, and creates the tag + release itself — humans never push
+# tags.
+#
+# Two jobs:
+#   gate    — runs once per push: validates the version, skips
+#             (green) if the release already exists, creates the tag,
+#             and writes the release notes as an artifact.
+#   release — the 6-way build matrix; runs only when gate says proceed.
 name: release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - release
 
 permissions:
   contents: write
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      proceed: ${{ steps.decide.outputs.proceed }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The version file is the single source of truth; the tag this
+      # workflow creates is derived from it, so it must be a clean X.Y.Z.
+      - name: Decide
+        id: decide
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < version)"
+          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::version file must contain X.Y.Z (got '$version')" >&2
+            exit 1
+          fi
+
+          # A push to the release branch with an unchanged
+          # (already-shipped) version is an expected no-op — skip,
+          # don't fail.
+          exists="$(curl -sL -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/v$version" || true)"
+          if [ "$exists" = "200" ]; then
+            echo "v$version is already released — nothing to do."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Release notes: a committed RELEASE_NOTES.md wins verbatim;
+          # otherwise derive them from commit subjects since the
+          # previous reachable release tag (or the last 20 commits,
+          # when there is none). Generated BEFORE the tag is created,
+          # so git describe can never report the tag we are about to
+          # make as the "previous" one.
+          if [ -f RELEASE_NOTES.md ]; then
+            cp RELEASE_NOTES.md notes.md
+          else
+            prev_tag="$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)"
+            {
+              echo "## $version"
+              echo
+              if [ -n "$prev_tag" ]; then
+                git log "${prev_tag}..HEAD" --pretty='- %s'
+              else
+                git log -20 --pretty='- %s'
+              fi
+            } > notes.md
+          fi
+
+          # Create the tag on this commit; the release is published
+          # under it by the matrix below.
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag "v$version"
+          git push origin "v$version"
+
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Upload notes
+        if: steps.decide.outputs.proceed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: notes.md
+
   release:
     runs-on: ubuntu-latest
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -37,22 +125,14 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # The tag is the release, and the `version` file is the source of
-      # truth. A mismatched tag would ship a binary whose reported
-      # version disagrees with its release — fail before building.
-      - name: Verify tag matches version file
-        run: |
-          set -euo pipefail
-          case "$GITHUB_REF_NAME" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::tag $GITHUB_REF_NAME must look like v0.0.0" >&2; exit 1 ;;
-          esac
-          version="$(tr -d '[:space:]' < version)"
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match version file ($version)" >&2
-            exit 1
-          fi
+      - name: Download notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: .
 
+      # Each job packages exactly one artifact at the workspace root,
+      # so the platform-specific glob is unique.
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
@@ -63,12 +143,13 @@ jobs:
           name=gitai
           [ "$GOOS" = "windows" ] && name=gitai.exe
           mkdir -p dist
-          go build -trimpath -ldflags "-s -w -X main.Version=${GITHUB_REF_NAME#v}" -o "dist/$name" ./cmd
+          # -trimpath: reproducible paths; -s -w: strip debug/symbols.
+          go build -trimpath -ldflags "-s -w -X main.Version=${{ needs.gate.outputs.version }}" -o "dist/$name" ./cmd
 
       - name: Package
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          version="${{ needs.gate.outputs.version }}"
           base="gitai_${version}_${{ matrix.goos }}_${{ matrix.goarch }}"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             zip -q "${base}.zip" "dist/gitai.exe"
@@ -81,14 +162,13 @@ jobs:
             rm "dist/gitai"
           fi
 
+      # The first job to reach this step creates the release; the other
+      # five only add their artifact to it.
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           draft: false
           prerelease: false
-          generate_notes: true
-          # Each job packages exactly one artifact at the workspace root,
-          # so the platform-specific glob is unique. Note: suffix-stripping
-          # like "var#v" is bash syntax, not a valid GitHub expression, so
-          # it only appears inside run: blocks.
+          tag_name: v${{ needs.gate.outputs.version }}
+          body_path: notes.md
           files: gitai_*_${{ matrix.goos }}_${{ matrix.goarch }}.*
