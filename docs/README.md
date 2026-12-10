@@ -21,6 +21,8 @@ labeled with the Go function that implements it.
 | [extending.md](extending.md) | How to add a new gitai feature (3 touch points) |
 | [prepare-commit-msg-hook.md](prepare-commit-msg-hook.md) | The auto-commit-message git hook: design + implementation |
 | [push-pipeline.md](push-pipeline.md) | The pre-push quality gate: files-in-push, per-language tools, threshold blocking |
+| [release-workflow.md](release-workflow.md) | The release pipeline: block-by-block walkthrough of the GitHub Actions release workflow |
+| [ci.md](ci.md) | CI: what runs on every push/PR and what it checks |
 
 ## How to read these docs
 
